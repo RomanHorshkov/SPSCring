@@ -1,6 +1,6 @@
-/* Project: https://github.com/RomanHorshkov */
-/*
- * SPSC ring buffer implementation.
+/**
+ * @file spscring.c
+ * @brief SPSC ring buffer implementation.
  *
  * Implementation notes:
  * - Single-producer, single-consumer only.
@@ -12,6 +12,14 @@
  *   Producer: relaxed load tail, store data, release store tail.
  *   Consumer: relaxed load head, read data, release store head.
  *   Visibility uses acquire loads in is_full/is_empty.
+ *
+ * @author  Roman Horshkov <https://github.com/RomanHorshkov>
+ * @date    november 2025
+ */
+
+/*****************************************************************************************************************************************
+ * INCLUDES
+ *****************************************************************************************************************************************
  */
 
 #include "spscring.h"
@@ -22,78 +30,23 @@
 #include <stdint.h>    /* uint64_t and other fixed-width integer types */
 #include <stdlib.h>    /* malloc, calloc, free */
 
-#if defined(SPSC_REQUIRE_ALWAYS_LOCK_FREE)
-#    if defined(__clang__) || defined(__GNUC__)
-#        if UINT64_MAX == ULONG_MAX
-#            if ATOMIC_LONG_LOCK_FREE != 2
-#                error "SPSCring requires always-lock-free unsigned long atomics"
-#            endif
-#        elif UINT64_MAX == ULLONG_MAX
-#            if ATOMIC_LLONG_LOCK_FREE != 2
-#                error "SPSCring requires always-lock-free unsigned long long atomics"
-#            endif
-#        else
-#            error "SPSCring does not recognize the uint64_t base type on this target"
-#        endif
-#    else
-#        error "SPSC_REQUIRE_ALWAYS_LOCK_FREE requires GCC or Clang"
-#    endif
-#endif
-
-/* Test builds replace the two allocation calls through this deliberately
- * private seam. Production builds call the C library directly and export no
- * additional symbols. */
 #ifdef SPSC_RING_TESTING
 #    include "spscring_test_hooks.h"
-
-static spsc_ring_test_aligned_alloc_fn spsc_ring_aligned_allocator       = aligned_alloc;
-static spsc_ring_test_calloc_fn        spsc_ring_calloc_allocator        = calloc;
-static spsc_ring_test_free_fn          spsc_ring_free_allocator          = free;
-static int                             spsc_ring_head_lock_free_override = -1;
-static int                             spsc_ring_tail_lock_free_override = -1;
-
-void spsc_ring_test_set_allocators(spsc_ring_test_aligned_alloc_fn aligned_allocator, spsc_ring_test_calloc_fn calloc_allocator,
-                                   spsc_ring_test_free_fn free_allocator)
-{
-    spsc_ring_aligned_allocator = aligned_allocator;
-    spsc_ring_calloc_allocator  = calloc_allocator;
-    spsc_ring_free_allocator    = free_allocator;
-}
-
-void spsc_ring_test_reset_allocators(void)
-{
-    spsc_ring_aligned_allocator       = aligned_alloc;
-    spsc_ring_calloc_allocator        = calloc;
-    spsc_ring_free_allocator          = free;
-    spsc_ring_head_lock_free_override = -1;
-    spsc_ring_tail_lock_free_override = -1;
-}
-
-void spsc_ring_test_set_lock_free_overrides(int head_is_lock_free, int tail_is_lock_free)
-{
-    spsc_ring_head_lock_free_override = head_is_lock_free;
-    spsc_ring_tail_lock_free_override = tail_is_lock_free;
-}
-
-static void* spsc_ring_allocate_control(size_t alignment, size_t size)
-{
-    return spsc_ring_aligned_allocator(alignment, size);
-}
-
-static void* spsc_ring_allocate_buffer(size_t count, size_t size)
-{
-    return spsc_ring_calloc_allocator(count, size);
-}
-
-static void spsc_ring_release(void* ptr)
-{
-    spsc_ring_free_allocator(ptr);
-}
-#else
-#    define spsc_ring_allocate_control(alignment, size) aligned_alloc((alignment), (size))
-#    define spsc_ring_allocate_buffer(count, size)      calloc((count), (size))
-#    define spsc_ring_release(ptr)                      free((ptr))
 #endif
+
+/*****************************************************************************************************************************************
+ * PRIVATE DEFINES
+ *****************************************************************************************************************************************
+ */
+
+#ifndef SPSC_CACHELINE
+#    define SPSC_CACHELINE 64u /* typical L1 line; only affects layout, not correctness */
+#endif
+
+/*****************************************************************************************************************************************
+ * PRIVATE TYPES
+ *****************************************************************************************************************************************
+ */
 
 /*
  * Internal structure and invariants.
@@ -103,10 +56,6 @@ static void spsc_ring_release(void* ptr)
  * - full: (tail - head) == size
  * - empty: head == tail
  */
-#ifndef SPSC_CACHELINE
-#    define SPSC_CACHELINE 64u /* typical L1 line; only affects layout, not correctness */
-#endif
-
 struct spsc_ring
 {
     int*     buf;  /* Circular buffer array of integers (read-only after init) */
@@ -119,31 +68,36 @@ struct spsc_ring
     _Alignas(SPSC_CACHELINE) _Atomic uint64_t tail; /* producer's write index */
 };
 
-/* Compile-time proof that the false-sharing fix holds: head and tail must sit at
- * least one cache line apart (the test suite can't see these offsets — the type
- * is opaque — so we assert it here where the layout is defined). */
-_Static_assert(offsetof(struct spsc_ring, tail) - offsetof(struct spsc_ring, head) >= SPSC_CACHELINE,
-               "spsc_ring head and tail must be on separate cache lines");
+/*****************************************************************************************************************************************
+ * PRIVATE VARIABLES
+ *****************************************************************************************************************************************
+ */
 
-static int spsc_ring_atomics_are_lock_free(spsc_ring_t* ring)
-{
+/* Test builds replace the two allocation calls through this deliberately
+ * private seam. Production builds call the C library directly and export no
+ * additional symbols. */
 #ifdef SPSC_RING_TESTING
-    int head_is_lock_free = spsc_ring_head_lock_free_override;
-    int tail_is_lock_free = spsc_ring_tail_lock_free_override;
-
-    if(head_is_lock_free < 0)
-    {
-        head_is_lock_free = atomic_is_lock_free(&ring->head);
-    }
-    if(tail_is_lock_free < 0)
-    {
-        tail_is_lock_free = atomic_is_lock_free(&ring->tail);
-    }
-    return (head_is_lock_free != 0) && (tail_is_lock_free != 0);
-#else
-    return (atomic_is_lock_free(&ring->head) != 0) && (atomic_is_lock_free(&ring->tail) != 0);
+static spsc_ring_test_aligned_alloc_fn g_spsc_ring_aligned_allocator       = aligned_alloc;
+static spsc_ring_test_calloc_fn        g_spsc_ring_calloc_allocator        = calloc;
+static spsc_ring_test_free_fn          g_spsc_ring_free_allocator          = free;
+static int                             g_spsc_ring_head_lock_free_override = -1;
+static int                             g_spsc_ring_tail_lock_free_override = -1;
 #endif
-}
+
+/*****************************************************************************************************************************************
+ * PRIVATE FUNCTION PROTOTYPES
+ *****************************************************************************************************************************************
+ */
+
+static void* _allocate_control(size_t alignment, size_t size);
+static void* _allocate_buffer(size_t count, size_t size);
+static void  _release(void* ptr);
+static int   _atomics_are_lock_free(spsc_ring_t* ring);
+
+/*****************************************************************************************************************************************
+ * PUBLIC FUNCTION DEFINITIONS
+ *****************************************************************************************************************************************
+ */
 
 spsc_ring_t* spsc_ring_init(uint64_t capacity)
 {
@@ -157,7 +111,7 @@ spsc_ring_t* spsc_ring_init(uint64_t capacity)
      * max_align_t. aligned_alloc needs size to be a multiple of the alignment,
      * which holds because _Alignas pads sizeof up to that alignment. It does not
      * zero, so every field is set explicitly below. */
-    spsc_ring_t* ring = spsc_ring_allocate_control(_Alignof(spsc_ring_t), sizeof(spsc_ring_t));
+    spsc_ring_t* ring = _allocate_control(_Alignof(spsc_ring_t), sizeof(spsc_ring_t));
     if(!ring) return NULL;
 
     /* Store the capacity and calculate the indexing mask. */
@@ -167,18 +121,18 @@ spsc_ring_t* spsc_ring_init(uint64_t capacity)
     /* Initialize the actual atomic objects before probing their implementation. */
     atomic_init(&ring->head, UINT64_C(0));
     atomic_init(&ring->tail, UINT64_C(0));
-    if(!spsc_ring_atomics_are_lock_free(ring))
+    if(!_atomics_are_lock_free(ring))
     {
-        spsc_ring_release(ring);
+        _release(ring);
         return NULL;
     }
 
     /* calloc() initialization is useful for debugging; queue correctness does
      * not depend on the contents of unoccupied slots. */
-    ring->buf = spsc_ring_allocate_buffer(capacity, sizeof(*ring->buf));
+    ring->buf = _allocate_buffer(capacity, sizeof(*ring->buf));
     if(!ring->buf)
     {
-        spsc_ring_release(ring);
+        _release(ring);
         return NULL;
     }
 
@@ -331,8 +285,115 @@ void spsc_ring_destroy(spsc_ring_t** ring)
          * Free the dynamically allocated buffer array
          * releasing the memory that holds the actual ring data
          */
-        spsc_ring_release((*ring)->buf);
-        spsc_ring_release(*ring);
+        _release((*ring)->buf);
+        _release(*ring);
         *ring = NULL;
     }
 }
+
+/* The test builds' seams (spscring_test_hooks.h): never in a shipped library. */
+#ifdef SPSC_RING_TESTING
+void spsc_ring_test_set_allocators(spsc_ring_test_aligned_alloc_fn aligned_allocator, spsc_ring_test_calloc_fn calloc_allocator,
+                                   spsc_ring_test_free_fn free_allocator)
+{
+    g_spsc_ring_aligned_allocator = aligned_allocator;
+    g_spsc_ring_calloc_allocator  = calloc_allocator;
+    g_spsc_ring_free_allocator    = free_allocator;
+}
+
+void spsc_ring_test_reset_allocators(void)
+{
+    g_spsc_ring_aligned_allocator       = aligned_alloc;
+    g_spsc_ring_calloc_allocator        = calloc;
+    g_spsc_ring_free_allocator          = free;
+    g_spsc_ring_head_lock_free_override = -1;
+    g_spsc_ring_tail_lock_free_override = -1;
+}
+
+void spsc_ring_test_set_lock_free_overrides(int head_is_lock_free, int tail_is_lock_free)
+{
+    g_spsc_ring_head_lock_free_override = head_is_lock_free;
+    g_spsc_ring_tail_lock_free_override = tail_is_lock_free;
+}
+#endif
+
+/*****************************************************************************************************************************************
+ * PRIVATE FUNCTION DEFINITIONS
+ *****************************************************************************************************************************************
+ */
+
+static void* _allocate_control(size_t alignment, size_t size)
+{
+#ifdef SPSC_RING_TESTING
+    return g_spsc_ring_aligned_allocator(alignment, size);
+#else
+    return aligned_alloc(alignment, size);
+#endif
+}
+
+static void* _allocate_buffer(size_t count, size_t size)
+{
+#ifdef SPSC_RING_TESTING
+    return g_spsc_ring_calloc_allocator(count, size);
+#else
+    return calloc(count, size);
+#endif
+}
+
+static void _release(void* ptr)
+{
+#ifdef SPSC_RING_TESTING
+    g_spsc_ring_free_allocator(ptr);
+#else
+    free(ptr);
+#endif
+}
+
+static int _atomics_are_lock_free(spsc_ring_t* ring)
+{
+#ifdef SPSC_RING_TESTING
+    int head_is_lock_free = g_spsc_ring_head_lock_free_override;
+    int tail_is_lock_free = g_spsc_ring_tail_lock_free_override;
+
+    if(head_is_lock_free < 0)
+    {
+        head_is_lock_free = atomic_is_lock_free(&ring->head);
+    }
+    if(tail_is_lock_free < 0)
+    {
+        tail_is_lock_free = atomic_is_lock_free(&ring->tail);
+    }
+    return (head_is_lock_free != 0) && (tail_is_lock_free != 0);
+#else
+    return (atomic_is_lock_free(&ring->head) != 0) && (atomic_is_lock_free(&ring->tail) != 0);
+#endif
+}
+
+/*****************************************************************************************************************************************
+ * SANITY CHECKS
+ *****************************************************************************************************************************************
+ */
+
+#if defined(SPSC_REQUIRE_ALWAYS_LOCK_FREE)
+#    if defined(__clang__) || defined(__GNUC__)
+#        if UINT64_MAX == ULONG_MAX
+#            if ATOMIC_LONG_LOCK_FREE != 2
+#                error "SPSCring requires always-lock-free unsigned long atomics"
+#            endif
+#        elif UINT64_MAX == ULLONG_MAX
+#            if ATOMIC_LLONG_LOCK_FREE != 2
+#                error "SPSCring requires always-lock-free unsigned long long atomics"
+#            endif
+#        else
+#            error "SPSCring does not recognize the uint64_t base type on this target"
+#        endif
+#    else
+#        error "SPSC_REQUIRE_ALWAYS_LOCK_FREE requires GCC or Clang"
+#    endif
+#endif
+
+/* Compile-time proof that the false-sharing fix holds: head and tail must sit at
+ * least one cache line apart (the test suite can't see these offsets — the type
+ * is opaque — so we assert it here where the layout is defined). */
+_Static_assert(offsetof(struct spsc_ring, tail) - offsetof(struct spsc_ring, head) >= SPSC_CACHELINE,
+               "spsc_ring head and tail must be on separate cache lines");

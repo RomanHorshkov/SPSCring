@@ -1,4 +1,3 @@
-/* Project: https://github.com/RomanHorshkov */
 /**
  * @file spscring.h
  * @brief Single-producer single-consumer (SPSC) ring buffer API.
@@ -27,16 +26,34 @@
  *   `atomic_is_lock_free` and returns NULL if either is lock-backed.
  * - Project production builds define `SPSC_REQUIRE_ALWAYS_LOCK_FREE`; GCC/Clang
  *   then reject an unsupported target while compiling the library.
+ *
+ * @author  Roman Horshkov <https://github.com/RomanHorshkov>
+ * @date    november 2025
  */
 #ifndef SPSC_RING_H
 #define SPSC_RING_H
 
+/*****************************************************************************************************************************************
+ * INCLUDES
+ *****************************************************************************************************************************************
+ */
+
 #include <stdint.h>
+
+/*****************************************************************************************************************************************
+ * PUBLIC TYPES
+ *****************************************************************************************************************************************
+ */
 
 /**
  * @brief Opaque ring buffer handle.
  */
 typedef struct spsc_ring spsc_ring_t;
+
+/*****************************************************************************************************************************************
+ * PUBLIC FUNCTION DECLARATIONS
+ *****************************************************************************************************************************************
+ */
 
 /**
  * @brief Create and initialize a ring buffer.
