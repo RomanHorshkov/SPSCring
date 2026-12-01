@@ -140,7 +140,7 @@ MIT, see `LICENSE`.
 
 ## Release process
 
-Releases are tag-driven. Today the release line is `together` (master waits for the owner): a release is built twice to one hash in kyr-build's noble build root, tagged `v<VERSION>`, and pinned by sha256 in its consumers' `deps.txt`; no GitHub release is published for the current version (1.0.8). The flow below is the CI path that publishes one:
+Releases are tag-driven. Today the release line is `together` (master waits for the owner): a release is built twice to one hash in kyr-build's noble build root, tagged `v<VERSION>`, and pinned by sha256 in its consumers' `deps.txt`; the current version (1.0.9) is published as a GitHub release (the debs, one `.buildinfo` per deb, `SHA256SUMS`) before its signed tag is pushed. The flow below is the CI path that publishes one:
 
 1. Run the complete local validation pipeline from a clean release candidate:
 
@@ -231,3 +231,5 @@ Build from a clean clone: `./utils/deps.sh sysroot && eval "$(./utils/deps.sh en
 ABI: `abi/layout.txt` is the committed public ABI of `app/spscring.h` (layouts, enumerator values, callbacks, function signatures, numeric constants), checked by kyr-build's gate through `utils/check_abi.sh` (pipeline stages `abi` and `abi-exports`): a changed line needs a raised major, a new public name a raised minor, and `libspscring.so` exports exactly the declared functions as `<name>@@SPSCRING_<major>` (`utils/spscring.map`); `utils/spscring_project.sh` says what is public. Debs through kyr-build's `lib/deb.sh` (`X-Kyr-Tier`, byte-reproducible). Diagram: `docs/diagrams/abi_exports.puml`.
 
 Gates of the pinned kyr-build (3.2.0) in the pipeline: legacy names (`legacy_names.allow` fences history only), pragmas (no diagnostic off-switch outside `pragmas.allow`), tables (the control-table rules), code style (`code_style.cfg`: the base CODE, `./utils/kyr_code_style.sh`) and warnings; every profile builds under the whole warning set and `-Werror`, the tests included.
+
+History: 1.0.9 takes the base CODE (CODE-1, checked by kyr-build 3.2.0's `kyr_code_style.sh` in the pipeline's stage `code-style`, mode gate): both files' cards name their author and date, the sections carry their banners, the private functions are named `_name`, the test seams' variables `g_`, the allocation seam is three private functions; the release object is byte-identical, the API and ABI unchanged.
