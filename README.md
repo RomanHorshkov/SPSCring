@@ -7,6 +7,8 @@
 [![Version](https://img.shields.io/github/v/tag/RomanHorshkov/SPSCring?label=version)](https://github.com/RomanHorshkov/SPSCring/tags)
 [![License](https://img.shields.io/github/license/RomanHorshkov/SPSCring)](LICENSE)
 
+Built on: CODE CODE-1 (C coding rules), checked by ./utils/kyr_code_style.sh
+
 Single Producer Single Consumer (SPSC) ring buffer implemented in C11 with lock-free semantics for exactly one producer and one consumer thread. The data type is `int` and is intended for use with socket file descriptors.
 
 Public API documentation is in `app/spscring.h`.
@@ -228,4 +230,4 @@ Build from a clean clone: `./utils/deps.sh sysroot && eval "$(./utils/deps.sh en
 
 ABI: `abi/layout.txt` is the committed public ABI of `app/spscring.h` (layouts, enumerator values, callbacks, function signatures, numeric constants), checked by kyr-build's gate through `utils/check_abi.sh` (pipeline stages `abi` and `abi-exports`): a changed line needs a raised major, a new public name a raised minor, and `libspscring.so` exports exactly the declared functions as `<name>@@SPSCRING_<major>` (`utils/spscring.map`); `utils/spscring_project.sh` says what is public. Debs through kyr-build's `lib/deb.sh` (`X-Kyr-Tier`, byte-reproducible). Diagram: `docs/diagrams/abi_exports.puml`.
 
-Gates of the pinned kyr-build (3.1.1) in the pipeline: legacy names (`legacy_names.allow` fences history only), pragmas (no diagnostic off-switch outside `pragmas.allow`), tables (the control-table rules) and warnings; every profile builds under the whole warning set and `-Werror`, the tests included.
+Gates of the pinned kyr-build (3.2.0) in the pipeline: legacy names (`legacy_names.allow` fences history only), pragmas (no diagnostic off-switch outside `pragmas.allow`), tables (the control-table rules), code style (`code_style.cfg`: the base CODE, `./utils/kyr_code_style.sh`) and warnings; every profile builds under the whole warning set and `-Werror`, the tests included.

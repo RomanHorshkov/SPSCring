@@ -6,4 +6,4 @@ apt     build-essential
 apt     pkg-config
 apt     libcmocka-dev             >=1.1.7
 apt     gcovr
-own     kyr-build                 3.1.1      RomanHorshkov/kyr_build 91121e30506799e254aaadbe49bc6d4c57bbf08b551ed6694cfd29f8a364fc6e
+own     kyr-build                 3.2.0      RomanHorshkov/kyr_build cff37d72259d60376cb9e447b6896be0af15b49f09481889b5a66e6dcb24c93f
