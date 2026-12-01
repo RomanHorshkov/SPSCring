@@ -140,35 +140,41 @@ MIT, see `LICENSE`.
 
 ## Release process
 
-Releases are tag-driven. Today the release line is `together` (master waits for the owner): a release is built twice to one hash in kyr-build's noble build root, tagged `v<VERSION>`, and pinned by sha256 in its consumers' `deps.txt`; the current version (1.0.9) is published as a GitHub release (the debs, one `.buildinfo` per deb, `SHA256SUMS`) before its signed tag is pushed. The flow below is the CI path that publishes one:
+Releases come from the release train; CI verifies them and publishes nothing. The release line is `together`, fast-forwarded
+into `master`. Per version:
 
-1. Run the complete local validation pipeline from a clean release candidate:
+1. Run the complete local validation pipeline on the release commit, `VERSION` bumped:
 
    ```sh
    ./utils/run_pipeline.sh
    ```
 
-2. Update `VERSION` if necessary, commit the release candidate, merge it into
-   `master`, and update local `master`.
-3. Create and push an annotated tag that exactly matches `VERSION`. For
-   `VERSION=2.0.0`:
+2. Build it twice from two clean clones of that commit, each in kyr-build's pinned noble build root
+   (`./utils/deps.sh sysroot`, then `build/sysroot/share/kyr-build/build_root.sh enter --offline -- ./utils/build_deb.sh`):
+   `SHA256SUMS` and every `.buildinfo` must be equal (`utils/build_deb.sh` strips the staged shared object and verifies that
+   exact object with `check_hardening.sh`).
+3. Make a draft GitHub release `v<VERSION>` at that commit with both debs, one `.buildinfo` per deb and `SHA256SUMS`; download
+   it back and check it.
+4. Push the SSH-signed annotated tag at that commit, alone (GitHub's ref must be the tag object), then publish the draft and
+   check every asset again. For `VERSION=2.0.0`:
 
    ```sh
-   git tag -a v2.0.0 -m "SPSCring v2.0.0"
-   git push origin master
-   git push origin v2.0.0
+   git tag -s v2.0.0 -m "SPSCring 2.0.0" <commit>
+   git push origin refs/tags/v2.0.0
+   gh release edit v2.0.0 --draft=false --verify-tag
    ```
 
 The [`Release` workflow](./.github/workflows/release.yml) requires the full
 [`Quality` gate](./.github/workflows/quality.yml) to pass, then rejects a tag
-that does not equal `v${VERSION}`. It builds the packages twice on two runners
-(the staged shared object stripped and that exact object verified with
-`check_hardening.sh` by `utils/build_deb.sh`), compares every hash, and
-publishes the packages, the tarball and `SHA256SUMS` to the GitHub Release
-only when they agree (no build-provenance attestation: `attest` stays off):
+that does not equal `v${VERSION}` and verifies the published release (cicd's
+`c-release.yml@v2.3.3`): every asset but `SHA256SUMS` and the `.buildinfo`
+files is in `SHA256SUMS` at its hash. It waits up to about 30 minutes for the
+publication and fails when the release is still missing; it builds and
+publishes nothing. Each release carries (no build-provenance attestation):
 
 - `libspscring_<version>_<arch>.deb` — runtime: `/usr/local/lib/libspscring.so.<version>` + soname symlink, `ldconfig` hooks.
 - `libspscring-dev_<version>_<arch>.deb` — development: `/usr/local/include/spscring.h`, `/usr/local/lib/libspscring.a`, `libspscring.so` linker symlink. Depends on `libspscring (= <version>)`.
+- one `.buildinfo` per deb (the build's record: commit, build root, toolchain, inputs) and `SHA256SUMS` (the debs).
 
 Both replace the former single `spscring` package.
 
@@ -182,21 +188,27 @@ sudo apt-get install ./libspscring_<version>_<arch>.deb ./libspscring-dev_<versi
 ```
 
 The workflow can also be run without a tag from the GitHub Actions interface
-or with `gh workflow run release.yml`.
+or with `gh workflow run release.yml`: it then builds the debs twice on two
+runners and compares every hash, publishing nothing.
 
 ## Continuous integration
 
 Four workflows, a connected graph rather than independent races on every push:
 
-- **Quality** (`.github/workflows/quality.yml`, cicd's `c-quality.yml@v2.3.1`, kind lib) — `build` →
+- **Quality** (`.github/workflows/quality.yml`, cicd's `c-quality.yml@v2.3.3`, kind lib) — `build` →
   `compiler-portability`, `unit-tests-coverage`, `integration`, `stress`, `sanitizers` and
   `thread-sanitizer`, beside `dependency-law`, `abi-gate` and `format-check`; `package-smoke` after
   every one of them. Also invocable as a reusable workflow.
-- **Security** (`.github/workflows/security.yml`) — CodeQL + GCC's `-fanalyzer`, on push/PR
-  plus a weekly schedule.
-- **Release** (`.github/workflows/release.yml`, cicd's `c-release.yml@v2.3.1`) — requires Quality to
-  pass, validates the pushed tag matches `VERSION`, builds the hardened package twice on two
-  runners, compares every hash, and uploads to the GitHub Release.
+- **Security** (`.github/workflows/security.yml`) — CodeQL + GCC's `-fanalyzer`, on release
+  tags plus a weekly schedule (Monday 06:00 UTC) and by hand.
+- **Release** (`.github/workflows/release.yml`, cicd's `c-release.yml@v2.3.3`) — on a tag, requires
+  Quality to pass, then verifies the release the train published before it tagged: the tag equals
+  `v<VERSION>`, every asset but `SHA256SUMS` and the `.buildinfo` files is in `SHA256SUMS` at its
+  hash; it waits up to about 30 minutes for the publication, fails when it is missing, and builds
+  and publishes nothing. The train builds each version twice to one hash in kyr-build's noble build
+  root, makes a draft release (the debs, one `.buildinfo` per deb, `SHA256SUMS`), pushes the signed
+  tag, then publishes the draft; the consumers pin each deb by sha256 in their `deps.txt`. Run by
+  hand, the workflow builds twice on two runners and compares every hash, publishing nothing.
 - **Coverage badge** (`.github/workflows/coverage-badge.yml`) — after a successful Quality run on
   master, commits the badge refreshed from its coverage summary.
 
