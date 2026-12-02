@@ -10,7 +10,7 @@ which one other repositories need, are in the platform's `docs/TEST_AND_DEMO.md`
 | | |
 |---|---|
 | Version | `VERSION` (1.0.9 today). A version is its own commit: `VERSION` and the README's `History:` line (with its release sentence). |
-| Pipeline | `./utils/run_pipeline.sh` from the repository's root: the pinned kyr-build's (3.2.0) `share/pipeline.sh`, GREEN only when no stage failed; the repository's own stage `docs` (`utils/check_docs.sh`) runs among its checks. |
+| Pipeline | `./utils/run_pipeline.sh` from the repository's root: the pinned kyr-build's (3.2.0) `share/pipeline.sh`, GREEN only when no stage failed; the repository's own stage `docs` (`utils/check_docs.sh`) runs among its checks; its stage `reproducible` (`utils/check_reproducible.sh`) builds the debs again in a fresh clone of the commit and wants the same `SHA256SUMS`. |
 | Release build | `./utils/deps.sh sysroot`, then `build/sysroot/share/kyr-build/build_root.sh enter --offline -- ./utils/build_deb.sh`, in two clean clones of the commit; `build/debs/SHA256SUMS` and every `.buildinfo` must be equal. |
 | What a release holds | `libspscring_<version>_amd64.deb`, `libspscring-dev_<version>_amd64.deb`, one `.buildinfo` per deb, `SHA256SUMS` |
 | Release workflow | `.github/workflows/release.yml`, on a `v*.*.*` tag: the Quality gate, then cicd's `c-release.yml@v2.3.3` (kind lib), whose one job verifies the published release (the tag is `v<VERSION>`, every asset at its hash in `SHA256SUMS`). It builds and publishes no deb; by hand (`workflow_dispatch`) it builds twice on two runners and compares, publishing nothing. |
